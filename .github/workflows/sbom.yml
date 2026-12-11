@@ -23,11 +23,14 @@ jobs:
 
       # Syft catalogs both the Go modules (go.mod/go.sum) and the
       # JavaScript packages (yarn.lock) without needing a build.
+      # The spec version is pinned because Syft defaults to the newest
+      # CycloneDX spec (1.7+), which our Dependency-Track version rejects; raise
+      # it when the server is upgraded.
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
-          format: cyclonedx-json
+          format: cyclonedx-json@1.6
           output-file: sbom.cdx.json
           upload-artifact: true
           upload-release-assets: false
@@ -39,14 +42,23 @@ jobs:
           DTRACK_API_KEY: ${{ secrets.DTRACK_API_KEY }}
           PROJECT_VERSION: ${{ github.ref_name }}
         run: |
-          if [[ -z "${DTRACK_API_KEY}" ]]; then
-            echo "::error::DTRACK_API_KEY secret is not set"
+          if [[ -z "${DTRACK_API_KEY}" || -z "${DTRACK_URL}" ]]; then
+            echo "::error::DTRACK_URL and DTRACK_API_KEY secrets must both be set"
             exit 1
           fi
-          curl --silent --show-error --fail-with-body \
+          DTRACK_URL="${DTRACK_URL%/}"
+
+          status=$(curl --silent --show-error \
+            -o response.txt -w '%{http_code}' \
             -X POST "${DTRACK_URL}/api/v1/bom" \
             -H "X-Api-Key: ${DTRACK_API_KEY}" \
             --form-string "autoCreate=true" \
             --form-string "projectName=${DTRACK_PROJECT}" \
             --form-string "projectVersion=${PROJECT_VERSION}" \
-            -F "bom=@sbom.cdx.json"
+            -F "bom=@sbom.cdx.json")
+          echo "HTTP ${status}"
+          cat response.txt; echo
+          if [[ "${status}" != 2* ]]; then
+            echo "::error::SBOM upload failed with HTTP ${status}"
+            exit 1
+          fi
