@@ -32,8 +32,29 @@ jobs:
           path: .
           format: cyclonedx-json@1.6
           output-file: sbom.cdx.json
-          upload-artifact: true
+          upload-artifact: false
           upload-release-assets: false
+
+      # Syft describes a scanned directory as a "file" component, and
+      # Dependency-Track uses that type as the project's classifier.
+      - name: Mark SBOM as an application
+        env:
+          PROJECT_VERSION: ${{ github.ref_name }}
+        run: |
+          jq --arg name "${DTRACK_PROJECT}" --arg version "${PROJECT_VERSION}" \
+            '.metadata.component.type = "application"
+             | .metadata.component.name = $name
+             | .metadata.component.version = $version' \
+            sbom.cdx.json > sbom.tmp.json
+          mv sbom.tmp.json sbom.cdx.json
+
+      # Saved after the step above, so this is exactly what Dependency-Track receives.
+      - name: Save SBOM as workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error
 
       # Tag pushes upload as the tag (e.g. v1.2.3); branch pushes as the
       # branch name (e.g. master), so the latest master state is tracked.
